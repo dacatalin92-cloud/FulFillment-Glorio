@@ -1338,7 +1338,13 @@
       <div class="not-found">
         <div class="glyph">✕</div>
         <h2>AWB negăsit</h2>
-        <p>Codul <code>${escapeHtml(code)}</code> nu a fost găsit. Dacă a fost generat chiar acum, ar trebui să apară în câteva secunde — mai încearcă o dată.</p>
+        <p>Codul <code>${escapeHtml(code)}</code> nu este în sistem.</p>
+        <p style="margin-top:0.5rem;font-size:0.95em;opacity:0.85">
+          • Dacă a fost generat <strong>chiar acum</strong> — mai încearcă în câteva secunde.<br>
+          • Dacă a fost tipărit <strong>anterior</strong> — comanda a fost probabil
+          <strong style="color:var(--red)">anulată sau AWB-ul a fost șters</strong> din Shopify.
+          Nu împacheta!
+        </p>
       </div>
     `;
   }
