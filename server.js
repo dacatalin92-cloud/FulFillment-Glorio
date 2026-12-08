@@ -305,6 +305,67 @@ app.post(
   }
 );
 
+// --- Shopify webhook: fulfillments/update --------------------------------
+// Prinde cazul în care un fulfillment EXISTENT devine "cancelled" direct în
+// Shopify (fără anularea comenzii) — de ex. operatorul șterge AWB-ul din
+// xConnector sau refac-e fulfillment-ul. Fără acest handler, AWB-ul ar rămâne
+// în DB ca neîmpachetat și scanarea nu ar afișa mesajul de "anulat".
+app.post(
+  '/webhooks/fulfillments-update',
+  express.raw({ type: 'application/json' }),
+  async (req, res) => {
+    try {
+      const hmac = req.get('X-Shopify-Hmac-Sha256');
+      const ok = shopify.verifyWebhookHmac(req.body, hmac, process.env.SHOPIFY_CLIENT_SECRET);
+      if (!ok) return res.status(401).send('invalid signature');
+      res.status(200).send('ok');
+
+      const payload = JSON.parse(req.body.toString('utf8'));
+      if ((payload.status || '').toLowerCase() !== 'cancelled') return;
+      const awb = payload.tracking_number;
+      if (!awb) return;
+      const orderId = String(payload.order_id);
+      const updatedRows = db.markOrderCancelled(orderId);
+      updatedRows.forEach((row) => broadcast({ type: 'awb:update', awb: row }));
+      if (updatedRows.length) {
+        console.log(`[webhook] fulfillment ${awb} (order ${orderId}) cancelled → ${updatedRows.length} AWB(s) marked cancelled`);
+      }
+    } catch (err) {
+      console.error('[webhook] fulfillments-update processing error', err);
+      if (!res.headersSent) res.status(500).send('error');
+    }
+  }
+);
+
+// --- Shopify webhook: fulfillments/delete --------------------------------
+// Prinde ștergerea directă a unui fulfillment din Shopify. La fel ca la
+// update/cancelled, marcăm AWB-ul ca anulat în DB.
+app.post(
+  '/webhooks/fulfillments-delete',
+  express.raw({ type: 'application/json' }),
+  async (req, res) => {
+    try {
+      const hmac = req.get('X-Shopify-Hmac-Sha256');
+      const ok = shopify.verifyWebhookHmac(req.body, hmac, process.env.SHOPIFY_CLIENT_SECRET);
+      if (!ok) return res.status(401).send('invalid signature');
+      res.status(200).send('ok');
+
+      const payload = JSON.parse(req.body.toString('utf8'));
+      const awb = payload.tracking_number;
+      if (!awb) return;
+      const orderId = String(payload.order_id);
+      const updatedRows = db.markOrderCancelled(orderId);
+      updatedRows.forEach((row) => broadcast({ type: 'awb:update', awb: row }));
+      if (updatedRows.length) {
+        console.log(`[webhook] fulfillment ${awb} (order ${orderId}) deleted → ${updatedRows.length} AWB(s) marked cancelled`);
+      }
+    } catch (err) {
+      console.error('[webhook] fulfillments-delete processing error', err);
+      if (!res.headersSent) res.status(500).send('error');
+    }
+  }
+);
+
 // --- One-time setup: register Shopify webhooks ---------------------------
 // Registers this server's own webhook URLs with Shopify, authenticated as
 // THIS app (via the same client_credentials exchange used for the Admin
@@ -315,6 +376,8 @@ app.post(
 // userError for any topic/URI combo that's already registered.
 const WEBHOOKS_TO_REGISTER = [
   { topic: 'FULFILLMENTS_CREATE', path: '/webhooks/fulfillments-create' },
+  { topic: 'FULFILLMENTS_UPDATE', path: '/webhooks/fulfillments-update' },
+  { topic: 'FULFILLMENTS_DELETE', path: '/webhooks/fulfillments-delete' },
   { topic: 'ORDERS_CANCELLED', path: '/webhooks/orders-cancelled' },
 ];
 app.get('/admin/setup-webhook', async (req, res) => {
